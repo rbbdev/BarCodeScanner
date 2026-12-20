@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Escáner de Código de Barras</title>
+    <!-- Tailwind CSS para diseño responsivo y limpio -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Librería ZXing (Zebra Crossing) para decodificación multi-formato de códigos de barras -->
+    <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+    <!-- Fuente Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="styles.css">
+
+</head>
+<body class="py-3 px-0 select-none">
+
+  <!-- Encabezado compacto -->
+  <header class="w-[90vw] flex items-center justify-between mb-2">
+    <div class="flex items-center gap-2">
+      <svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 8v8M11 8v8M15 8v8M18 8v8" />
+      </svg>
+      <h1 class="text-base font-bold tracking-tight text-slate-100">Lector de Códigos</h1>
+    </div>
+    <!-- Insignia de estado actual -->
+    <span id="status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-500/20 text-red-400 border border-red-500/30">
+      <span id="status-dot" class="w-2 h-2 rounded-full bg-red-500"></span>
+      <span id="status-text">Cámara Apagada</span>
+    </span>
+  </header>
+
+  <!-- MARCO DE CÁMARA (90vw x 45vh) -->
+  <main class="flex flex-col items-center w-full">
+    <div id="camera-frame" class="state-off flex items-center justify-center">
+      <!-- Elemento de video para stream en vivo -->
+      <video id="camera-video" playsinline muted class="hidden"></video>
+
+      <!-- Estado visual cuando la cámara está apagada -->
+      <div id="camera-placeholder" class="flex flex-col items-center justify-center text-center p-5">
+        <div class="w-14 h-14 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center mb-3">
+          <svg class="w-7 h-7 text-red-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18" />
+          </svg>
+        </div>
+        <p class="text-sm font-semibold text-slate-200">Cámara inactiva</p>
+        <p class="text-xs text-slate-400 mt-1 max-w-[230px]">Pulsa <span class="text-slate-200 font-medium">"Activar Cámara"</span> para encender el visor.</p>
+      </div>
+
+      <!-- Superposición de guía de enfoque cuando la cámara está activa -->
+      <div id="scanner-overlay" class="hidden absolute inset-0 pointer-events-none">
+        <!-- Esquinas de encuadre -->
+        <div class="absolute inset-x-[10%] inset-y-[18%] border border-white/20 rounded-lg">
+          <div class="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-2 border-l-2 border-amber-400 rounded-tl"></div>
+          <div class="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-2 border-r-2 border-amber-400 rounded-tr"></div>
+          <div class="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-2 border-l-2 border-amber-400 rounded-bl"></div>
+          <div class="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-2 border-r-2 border-amber-400 rounded-br"></div>
+        </div>
+
+        <!-- Láser animado visible solo durante la búsqueda activa -->
+        <div id="scan-laser" class="scan-laser hidden"></div>
+
+        <!-- Etiqueta flotante inferior dentro del marco -->
+        <div class="absolute bottom-2.5 inset-x-0 flex justify-center">
+          <span id="frame-hint" class="px-3 py-1 rounded-full text-xs font-medium bg-slate-950/80 text-amber-300 border border-amber-400/30 backdrop-blur-sm">
+            Listo para escanear
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mensaje de error (permisos / HTTPS / hardware) -->
+    <div id="error-box" class="hidden w-[90vw] mt-2.5 p-3 rounded-xl bg-red-950/80 border border-red-500/50 text-red-200 text-xs leading-relaxed">
+      <div class="flex items-start gap-2">
+        <svg class="w-4 h-4 text-red-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+        </svg>
+        <span id="error-message">Error al acceder a la cámara.</span>
+      </div>
+    </div>
+
+    <!-- BOTONES DE CONTROL -->
+    <section class="w-[90vw] mt-3 flex flex-col gap-2.5">
+      <!-- Fila 1: Activar y Apagar Cámara -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <button id="btn-start-camera" type="button"
+          class="py-3 px-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white shadow-md transition disabled:opacity-40 disabled:pointer-events-none">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          <span>Activar Cámara</span>
+        </button>
+
+        <button id="btn-stop-camera" type="button" disabled
+          class="py-3 px-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white shadow-md transition disabled:opacity-40 disabled:pointer-events-none">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+          <span>Apagar Cámara</span>
+        </button>
+      </div>
+
+      <!-- Fila 2: Botón Principal de Lectura Bajo Demanda -->
+      <button id="btn-scan" type="button" disabled
+        class="w-full py-3.5 px-4 rounded-xl font-bold text-base flex items-center justify-center gap-2.5 bg-amber-500 hover:bg-amber-400 active:scale-[0.99] text-slate-950 shadow-lg shadow-amber-500/20 transition disabled:opacity-40 disabled:pointer-events-none">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M4 12h16" />
+        </svg>
+        <span id="btn-scan-label">Iniciar Lectura</span>
+      </button>
+    </section>
+
+    <!-- SALIDA DE DATOS -->
+    <section class="w-[90vw] mt-3.5 flex flex-col gap-3">
+      <!-- 1. Cuadro de texto del último código leído -->
+      <div class="bg-slate-800/80 border border-slate-700/80 rounded-xl p-3">
+        <label for="last-code-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+          Último Código Leído
+        </label>
+        <input
+          id="last-code-input"
+          type="text"
+          readonly
+          placeholder="Sin lecturas aún..."
+          class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-base font-mono font-bold text-emerald-400 placeholder-slate-600 focus:outline-none select-all"
+        />
+      </div>
+
+      <!-- 2. Lista visual de solo lectura con historial de códigos leídos (el más reciente arriba) -->
+      <div class="bg-slate-800/80 border border-slate-700/80 rounded-xl p-3 flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Historial de Códigos
+          </span>
+          <span id="history-count" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-700 text-slate-200">
+            0 lecturas
+          </span>
+        </div>
+
+        <ul id="history-list" class="max-h-44 overflow-y-auto divide-y divide-slate-700/60 bg-slate-950/70 rounded-lg border border-slate-800 px-2.5">
+          <li id="empty-history-msg" class="py-4 text-center text-xs text-slate-500">
+            Los códigos capturados aparecerán aquí.
+          </li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+   <script src="script.js"></script>
+
+</body>
+</html>

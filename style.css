@@ -1,0 +1,87 @@
+ * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #0f172a; /* Slate 900 */
+      color: #f8fafc;
+      margin: 0;
+      padding: 0;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow-x: hidden;
+    }
+
+    /* Especificación 2: Marco de cámara exactamente 90% ancho y 45% alto de pantalla */
+    #camera-frame {
+      width: 90vw;
+      height: 45vh;
+      border-width: 6px;
+      border-style: solid;
+      border-color: #ef4444; /* Rojo por defecto: Cámara apagada */
+      border-radius: 1rem;
+      background-color: #020617;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Estados de color del borde del marco */
+    #camera-frame.state-off {
+      border-color: #ef4444; /* Rojo */
+      box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.2), 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+    }
+
+    #camera-frame.state-ready {
+      border-color: #eab308; /* Amarillo */
+      box-shadow: 0 0 18px rgba(234, 179, 8, 0.25);
+    }
+
+    #camera-frame.state-captured {
+      border-color: #22c55e; /* Verde */
+      box-shadow: 0 0 24px rgba(34, 197, 94, 0.45);
+    }
+
+    /* Video ocupando el marco completo */
+    #camera-video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* Línea láser animada cuando está escaneando activamente */
+    @keyframes scanline {
+      0% { top: 20%; opacity: 0.4; }
+      50% { top: 80%; opacity: 1; }
+      100% { top: 20%; opacity: 0.4; }
+    }
+
+    .scan-laser {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      height: 2px;
+      background: #eab308;
+      box-shadow: 0 0 8px 2px rgba(234, 179, 8, 0.8);
+      animation: scanline 1.8s infinite ease-in-out;
+      pointer-events: none;
+    }
+
+    /* Barra de desplazamiento discreta para el historial */
+    #history-list::-webkit-scrollbar {
+      width: 5px;
+    }
+    #history-list::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 9999px;
+    }
+    #history-list::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
