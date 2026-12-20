@@ -1,55 +1,682 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Escáner de Código de Barras</title>
-    <!-- Tailwind CSS para diseño responsivo y limpio -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Librería ZXing (Zebra Crossing) para decodificación multi-formato de códigos de barras -->
-    <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js" 
-                onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';"></script> 
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Escáner de Códigos de Barras</title>
+  <style>
+    :root {
+      --border-off: #dc2626;      /* Rojo: cámara apagada */
+      --border-ready: #eab308;    /* Amarillo: cámara lista */
+      --border-scanning: #f59e0b; /* Naranja/Ámbar: buscando activamente */
+      --border-captured: #16a34a; /* Verde: código capturado */
+      --bg-main: #0f172a;
+      --bg-panel: #1e293b;
+      --bg-input: #020617;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border-subtle: #334155;
+    }
 
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
 
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--bg-main);
+      color: var(--text-main);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
 
-    <!-- Fuente Inter -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+      gap: 6px;
+    }
 
-    <link rel="stylesheet" href="styles.css">
+    /* Marco estricto: 90vw ancho, 45vh (max-height 45dvh) alto */
+    .camera-frame {
+      width: 90vw;
+      height: 45vh;
+      max-height: 45dvh;
+      min-height: 45vh;
+      border: 4px solid var(--border-off);
+      border-radius: 14px;
+      overflow: hidden;
+      position: relative;
+      background: #000;
+      flex-shrink: 0;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
 
+    .camera-frame.state-off {
+      border-color: var(--border-off);
+    }
+
+    .camera-frame.state-ready {
+      border-color: var(--border-ready);
+      box-shadow: 0 0 14px rgba(234, 179, 8, 0.25);
+    }
+
+    .camera-frame.state-scanning {
+      border-color: var(--border-scanning);
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.4);
+    }
+
+    .camera-frame.state-captured {
+      border-color: var(--border-captured);
+      box-shadow: 0 0 20px rgba(22, 163, 74, 0.5);
+    }
+
+    /* Video ocupa 100% sin expandir jamás el contenedor */
+    #videoPreview {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .placeholder-view {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      color: var(--text-muted);
+      font-size: 13px;
+      background: #020617;
+    }
+
+    .placeholder-view.hidden {
+      display: none;
+    }
+
+    .status-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      z-index: 5;
+      background: rgba(2, 6, 23, 0.78);
+      color: #f8fafc;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      pointer-events: none;
+    }
+
+    /* Guía visual de enfoque */
+    .scan-guide {
+      position: absolute;
+      inset: 22% 10%;
+      border: 1.5px dashed rgba(255, 255, 255, 0.35);
+      border-radius: 8px;
+      pointer-events: none;
+      display: none;
+    }
+
+    .camera-frame.state-ready .scan-guide,
+    .camera-frame.state-scanning .scan-guide,
+    .camera-frame.state-captured .scan-guide {
+      display: block;
+    }
+
+    .scan-line {
+      position: absolute;
+      left: 4%;
+      right: 4%;
+      height: 2px;
+      background: var(--border-scanning);
+      box-shadow: 0 0 8px var(--border-scanning);
+      top: 50%;
+      display: none;
+      animation: sweep 1.4s ease-in-out infinite;
+    }
+
+    .camera-frame.state-scanning .scan-line {
+      display: block;
+    }
+
+    @keyframes sweep {
+      0%   { top: 15%; }
+      50%  { top: 85%; }
+      100% { top: 15%; }
+    }
+
+    /* Tres botones de acción siempre accesibles */
+    .controls {
+      width: 90vw;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    button {
+      padding: 11px 6px;
+      border: none;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 12.5px;
+      line-height: 1.2;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    #btnStartCam {
+      background: #2563eb;
+      color: #ffffff;
+    }
+
+    #btnScan {
+      background: #eab308;
+      color: #0f172a;
+    }
+
+    #btnStopCam {
+      background: #dc2626;
+      color: #ffffff;
+    }
+
+    /* Sección de último código leído */
+    .panel {
+      width: 90vw;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    #lastCodeInput {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-input);
+      color: #4ade80;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 15px;
+      font-weight: 700;
+      outline: none;
+    }
+
+    /* Historial flexible que ocupa el espacio restante sin desbordar pantalla */
+    .history-panel {
+      width: 90vw;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    #historyList {
+      width: 100%;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 4px 10px;
+      list-style: none;
+      margin: 0;
+    }
+
+    #historyList li {
+      padding: 7px 2px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #historyList li:last-child {
+      border-bottom: none;
+    }
+
+    .history-code {
+      color: var(--text-main);
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .history-meta {
+      color: var(--text-muted);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    .empty-msg {
+      color: var(--text-muted);
+      font-family: system-ui, -apple-system, sans-serif !important;
+      font-size: 12px !important;
+      justify-content: center !important;
+      padding: 14px 0 !important;
+    }
+
+    /* Línea inferior de diagnóstico discreta */
+    .diagnostic-bar {
+      width: 90vw;
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--text-muted);
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(51, 65, 85, 0.6);
+      border-radius: 8px;
+      padding: 5px 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .diagnostic-bar.warn {
+      color: #fca5a5;
+      border-color: rgba(220, 38, 38, 0.5);
+      background: rgba(127, 29, 29, 0.25);
+    }
+  </style>
 </head>
-
 <body>
-  <div id="cameraFrame" class="camera-frame">
+
+  <!-- 1. Marco de cámara estricto: 90vw x 45vh -->
+  <div id="cameraFrame" class="camera-frame state-off">
     <div id="statusBadge" class="status-badge">Cámara apagada</div>
-    <div id="reader"></div>
+    <video id="videoPreview" playsinline muted></video>
+    <div class="scan-guide">
+      <div class="scan-line"></div>
+    </div>
+    <div id="placeholderView" class="placeholder-view">
+      <span>Cámara inactiva</span>
+      <span style="font-size: 11px; margin-top: 4px; opacity: 0.8;">Pulsa "Activar cámara" para iniciar</span>
+    </div>
   </div>
 
+  <!-- 2. Tres botones de acción claros y siempre visibles -->
   <div class="controls">
     <button id="btnStartCam" type="button">Activar cámara</button>
     <button id="btnScan" type="button" disabled>Iniciar lectura</button>
     <button id="btnStopCam" type="button" disabled>Apagar cámara</button>
   </div>
 
+  <!-- 3. Cuadro de texto del último código leído -->
   <div class="panel">
-    <label for="lastCode">Último código leído</label>
-    <input id="lastCode" type="text" readonly placeholder="Sin lectura aún" />
+    <div class="panel-header">
+      <label for="lastCodeInput">Último código leído</label>
+      <span id="lastFormatBadge"></span>
+    </div>
+    <input id="lastCodeInput" type="text" readonly placeholder="Sin lectura aún" />
   </div>
 
-  <div class="panel">
-    <label>Historial (más reciente arriba)</label>
-    <ul id="historyList" class="history"></ul>
+  <!-- 4. Historial de códigos leídos (más reciente arriba) -->
+  <div class="history-panel">
+    <div class="panel-header">
+      <span>Historial de lecturas</span>
+      <span id="historyCount">0</span>
+    </div>
+    <ul id="historyList">
+      <li id="emptyHistoryItem" class="empty-msg">Aún no se han escaneado códigos.</li>
+    </ul>
   </div>
 
-  <div id="debugLog" class="debug">Listo. Requiere HTTPS o localhost.</div>
+  <!-- 5. Barra inferior discreta de diagnóstico -->
+  <div id="diagnosticBar" class="diagnostic-bar">Verificando soporte del navegador...</div>
 
-       
-    <script src="script.js"></script>
+  <script>
+    (function () {
+      // Referencias DOM
+      const cameraFrame = document.getElementById('cameraFrame');
+      const statusBadge = document.getElementById('statusBadge');
+      const videoPreview = document.getElementById('videoPreview');
+      const placeholderView = document.getElementById('placeholderView');
+
+      const btnStartCam = document.getElementById('btnStartCam');
+      const btnScan = document.getElementById('btnScan');
+      const btnStopCam = document.getElementById('btnStopCam');
+
+      const lastCodeInput = document.getElementById('lastCodeInput');
+      const lastFormatBadge = document.getElementById('lastFormatBadge');
+      const historyList = document.getElementById('historyList');
+      const historyCount = document.getElementById('historyCount');
+      const diagnosticBar = document.getElementById('diagnosticBar');
+
+      // Formatos solicitados
+      const SUPPORTED_FORMATS = [
+        'code_128',
+        'code_39',
+        'code_93',
+        'ean_13',
+        'ean_8',
+        'upc_a',
+        'upc_e',
+        'itf',
+        'codabar',
+        'qr_code'
+      ];
+
+      // Estado interno
+      let mediaStream = null;
+      let detector = null;
+      let isCameraActive = false;
+      let isScanning = false;
+      let rafId = null;
+      let greenTimeoutId = null;
+      let scanCount = 0;
+
+      /**
+       * Actualiza la barra inferior de diagnóstico
+       */
+      function setDiagnostic(message, isWarning = false) {
+        diagnosticBar.textContent = message;
+        diagnosticBar.classList.toggle('warn', isWarning);
+      }
+
+      /**
+       * Cambia el estado visual del marco de cámara
+       * @param {'off'|'ready'|'scanning'|'captured'} state
+       * @param {string} label
+       */
+      function setFrameState(state, label) {
+        cameraFrame.classList.remove('state-off', 'state-ready', 'state-scanning', 'state-captured');
+        cameraFrame.classList.add('state-' + state);
+        statusBadge.textContent = label;
+      }
+
+      /**
+       * Inicializa BarcodeDetector nativo con los formatos soportados disponibles
+       */
+      async function initNativeDetector() {
+        if (!window.isSecureContext) {
+          setDiagnostic('Aviso: se requiere HTTPS o localhost para acceder a la cámara.', true);
+          return false;
+        }
+
+        if (!('BarcodeDetector' in window)) {
+          setDiagnostic('Este navegador no soporta BarcodeDetector nativo (usa Chrome/Edge en Android).', true);
+          return false;
+        }
+
+        try {
+          let formatsToUse = SUPPORTED_FORMATS;
+          if (typeof BarcodeDetector.getSupportedFormats === 'function') {
+            const browserFormats = await BarcodeDetector.getSupportedFormats();
+            const filtered = SUPPORTED_FORMATS.filter(f => browserFormats.includes(f));
+            if (filtered.length > 0) {
+              formatsToUse = filtered;
+            }
+          }
+
+          detector = new BarcodeDetector({ formats: formatsToUse });
+          setDiagnostic('BarcodeDetector nativo listo (' + formatsToUse.length + ' formatos activos).');
+          return true;
+        } catch (err) {
+          setDiagnostic('Error inicializando BarcodeDetector: ' + (err.message || err), true);
+          return false;
+        }
+      }
+
+      /**
+       * Emite un tono corto de confirmación usando Web Audio API
+       */
+      function playBeep() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = 1100;
+          gain.gain.setValueAtTime(0.1, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.13);
+        } catch (_) {}
+      }
+
+      /**
+       * Activa la cámara trasera con getUserMedia
+       */
+      async function startCamera() {
+        if (!window.isSecureContext) {
+          setDiagnostic('Bloqueado: abre la página por HTTPS o localhost.', true);
+          return;
+        }
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          setDiagnostic('Tu navegador no soporta navigator.mediaDevices.getUserMedia().', true);
+          return;
+        }
+
+        if (!detector) {
+          const ok = await initNativeDetector();
+          if (!ok) return;
+        }
+
+        btnStartCam.disabled = true;
+        setDiagnostic('Solicitando acceso a la cámara trasera...');
+
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            }
+          });
+
+          videoPreview.srcObject = mediaStream;
+          await videoPreview.play();
+
+          // Intentar activar enfoque continuo si el hardware lo soporta
+          const videoTrack = mediaStream.getVideoTracks()[0];
+          if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+            const caps = videoTrack.getCapabilities();
+            if (caps.focusMode && caps.focusMode.includes('continuous')) {
+              videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+            }
+          }
+
+          placeholderView.classList.add('hidden');
+          isCameraActive = true;
+          isScanning = false;
+
+          btnStartCam.disabled = true;
+          btnScan.disabled = false;
+          btnStopCam.disabled = false;
+
+          setFrameState('ready', 'Cámara lista');
+          setDiagnostic('Cámara activa. Pulsa "Iniciar lectura" para capturar un código.');
+        } catch (err) {
+          btnStartCam.disabled = false;
+          setFrameState('off', 'Cámara apagada');
+          setDiagnostic('No se pudo abrir la cámara: ' + (err.message || err), true);
+        }
+      }
+
+      /**
+       * Inicia búsqueda activa bajo demanda mediante requestAnimationFrame
+       */
+      function startScanning() {
+        if (!isCameraActive || !detector || isScanning) return;
+
+        clearTimeout(greenTimeoutId);
+        isScanning = true;
+        btnScan.disabled = true;
+
+        setFrameState('scanning', 'Buscando código...');
+        setDiagnostic('Buscando código de barras en el encuadre...');
+
+        let detecting = false;
+
+        async function scanLoop() {
+          if (!isScanning || !isCameraActive) return;
+
+          if (!detecting && videoPreview.readyState >= videoPreview.HAVE_ENOUGH_DATA) {
+            detecting = true;
+            try {
+              const barcodes = await detector.detect(videoPreview);
+              if (isScanning && barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+                handleCodeDetected(barcodes[0]);
+                return;
+              }
+            } catch (_) {
+              // Ignorar errores transitorios de fotograma
+            } finally {
+              detecting = false;
+            }
+          }
+
+          if (isScanning) {
+            rafId = requestAnimationFrame(scanLoop);
+          }
+        }
+
+        rafId = requestAnimationFrame(scanLoop);
+      }
+
+      /**
+       * Procesa el código capturado, detiene la búsqueda y activa borde verde por 2s
+       */
+      function handleCodeDetected(barcode) {
+        isScanning = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+
+        const value = barcode.rawValue.trim();
+        const format = (barcode.format || '').toUpperCase();
+
+        // Actualizar cuadro de texto principal (se conserva hasta el siguiente escaneo)
+        lastCodeInput.value = value;
+        lastFormatBadge.textContent = format;
+
+        // Agregar al tope del historial (permite duplicados)
+        scanCount += 1;
+        historyCount.textContent = String(scanCount);
+
+        const emptyItem = document.getElementById('emptyHistoryItem');
+        if (emptyItem) emptyItem.remove();
+
+        const now = new Date().toLocaleTimeString('es-ES', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+
+        const li = document.createElement('li');
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'history-code';
+        codeSpan.textContent = value;
+
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'history-meta';
+        metaSpan.textContent = (format ? format + ' · ' : '') + now;
+
+        li.appendChild(codeSpan);
+        li.appendChild(metaSpan);
+        historyList.prepend(li);
+
+        // Feedback táctil y sonoro
+        if (navigator.vibrate) navigator.vibrate(90);
+        playBeep();
+
+        // Borde verde por 2 segundos exactos y regreso automático a amarillo
+        setFrameState('captured', 'Código capturado');
+        setDiagnostic('Capturado: ' + value);
+
+        clearTimeout(greenTimeoutId);
+        greenTimeoutId = setTimeout(() => {
+          if (isCameraActive && !isScanning) {
+            setFrameState('ready', 'Cámara lista');
+            btnScan.disabled = false;
+            setDiagnostic('Listo para una nueva lectura.');
+          }
+        }, 2000);
+      }
+
+      /**
+       * Apaga la cámara, detiene todas las pistas del stream y devuelve el marco a rojo
+       */
+      function stopCamera() {
+        isScanning = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        clearTimeout(greenTimeoutId);
+
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(track => track.stop());
+          mediaStream = null;
+        }
+
+        videoPreview.pause();
+        videoPreview.srcObject = null;
+        placeholderView.classList.remove('hidden');
+
+        isCameraActive = false;
+        btnStartCam.disabled = false;
+        btnScan.disabled = true;
+        btnStopCam.disabled = true;
+
+        setFrameState('off', 'Cámara apagada');
+        setDiagnostic('Cámara detenida.');
+      }
+
+      // Eventos
+      btnStartCam.addEventListener('click', startCamera);
+      btnScan.addEventListener('click', startScanning);
+      btnStopCam.addEventListener('click', stopCamera);
+      window.addEventListener('beforeunload', stopCamera);
+
+      // Verificación inicial al cargar
+      initNativeDetector();
+    })();
+  </script>
 </body>
-
-   
-
-
 </html>
