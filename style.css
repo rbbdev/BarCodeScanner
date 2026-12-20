@@ -1,87 +1,154 @@
- * {
+:root {
+      --border-color: #dc2626; /* Rojo por defecto: cámara apagada */
+    }
+
+    * {
       box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
     }
 
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #0f172a; /* Slate 900 */
-      color: #f8fafc;
       margin: 0;
-      padding: 0;
-      min-height: 100dvh;
+      padding: 12px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111827;
+      color: #f9fafb;
       display: flex;
       flex-direction: column;
       align-items: center;
-      overflow-x: hidden;
+      gap: 10px;
+      min-height: 100dvh;
     }
 
-    /* Especificación 2: Marco de cámara exactamente 90% ancho y 45% alto de pantalla */
-    #camera-frame {
+    /* Marco estricto: 90% ancho, 45% alto de pantalla */
+    .camera-frame {
       width: 90vw;
       height: 45vh;
-      border-width: 6px;
-      border-style: solid;
-      border-color: #ef4444; /* Rojo por defecto: Cámara apagada */
-      border-radius: 1rem;
-      background-color: #020617;
-      position: relative;
+      max-height: 45dvh;
+      border: 4px solid var(--border-color);
+      border-radius: 12px;
       overflow: hidden;
-      transition: border-color 0.25s ease, box-shadow 0.25s ease;
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+      position: relative;
+      background: #000;
+      flex-shrink: 0;
+      transition: border-color 0.2s ease;
     }
 
-    /* Estados de color del borde del marco */
-    #camera-frame.state-off {
-      border-color: #ef4444; /* Rojo */
-      box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.2), 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+    .camera-frame.ready {
+      --border-color: #eab308; /* Amarillo: lista */
     }
 
-    #camera-frame.state-ready {
-      border-color: #eab308; /* Amarillo */
-      box-shadow: 0 0 18px rgba(234, 179, 8, 0.25);
+    .camera-frame.scanning {
+      --border-color: #f59e0b;
     }
 
-    #camera-frame.state-captured {
-      border-color: #22c55e; /* Verde */
-      box-shadow: 0 0 24px rgba(34, 197, 94, 0.45);
+    .camera-frame.captured {
+      --border-color: #16a34a; /* Verde: capturado */
     }
 
-    /* Video ocupando el marco completo */
-    #camera-video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
+    #reader {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* Evita que html5-qrcode expanda el video fuera del marco */
+    #reader video,
+    #reader canvas {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
       display: block;
     }
 
-    /* Línea láser animada cuando está escaneando activamente */
-    @keyframes scanline {
-      0% { top: 20%; opacity: 0.4; }
-      50% { top: 80%; opacity: 1; }
-      100% { top: 20%; opacity: 0.4; }
+    #reader > div {
+      border: none !important;
     }
 
-    .scan-laser {
+    .status-badge {
       position: absolute;
-      left: 8%;
-      right: 8%;
-      height: 2px;
-      background: #eab308;
-      box-shadow: 0 0 8px 2px rgba(234, 179, 8, 0.8);
-      animation: scanline 1.8s infinite ease-in-out;
-      pointer-events: none;
+      top: 8px;
+      left: 8px;
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.72);
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 12px;
     }
 
-    /* Barra de desplazamiento discreta para el historial */
-    #history-list::-webkit-scrollbar {
-      width: 5px;
+    .controls {
+      width: 90vw;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
     }
-    #history-list::-webkit-scrollbar-track {
-      background: rgba(15, 23, 42, 0.5);
-      border-radius: 9999px;
+
+    button {
+      padding: 10px 8px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
     }
-    #history-list::-webkit-scrollbar-thumb {
-      background: #334155;
-      border-radius: 9999px;
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    #btnStartCam { background: #2563eb; color: #fff; }
+    #btnScan     { background: #eab308; color: #111; }
+    #btnStopCam  { background: #dc2626; color: #fff; }
+
+    .panel {
+      width: 90vw;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    label {
+      font-size: 12px;
+      color: #9ca3af;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #374151;
+      background: #1f2937;
+      color: #fff;
+      font-size: 15px;
+    }
+
+    .history {
+      width: 90vw;
+      flex: 1;
+      min-height: 90px;
+      max-height: 22dvh;
+      overflow-y: auto;
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      padding: 8px;
+      list-style: none;
+      margin: 0;
+    }
+
+    .history li {
+      padding: 6px 8px;
+      border-bottom: 1px solid #374151;
+      font-family: ui-monospace, monospace;
+      font-size: 14px;
+    }
+
+    .history li:last-child {
+      border-bottom: none;
+    }
+
+    .debug {
+      width: 90vw;
+      font-size: 11px;
+      color: #9ca3af;
+      word-break: break-word;
     }
