@@ -322,7 +322,7 @@
   <!-- 1. Marco de cámara estricto: 90vw x 45vh -->
   <div id="cameraFrame" class="camera-frame state-off">
     <div id="statusBadge" class="status-badge">Cámara apagada</div>
-    <video id="videoPreview" playsinline muted></video>
+    <video id="videoPreview" playsinline muted autoplay></video>
     <div class="scan-guide">
       <div class="scan-line"></div>
     </div>
@@ -360,7 +360,7 @@
   </div>
 
   <!-- 5. Barra inferior discreta de diagnóstico -->
-  <div id="diagnosticBar" class="diagnostic-bar">Verificando soporte del navegador...</div>
+  <div id="diagnosticBar" class="diagnostic-bar">Verificando motor de lectura...</div>
 
   <script>
     (function () {
@@ -380,7 +380,7 @@
       const historyCount = document.getElementById('historyCount');
       const diagnosticBar = document.getElementById('diagnosticBar');
 
-      // Formatos solicitados
+      // Formatos soportados
       const SUPPORTED_FORMATS = [
         'code_128',
         'code_39',
@@ -394,12 +394,24 @@
         'qr_code'
       ];
 
+      // CDNs de respaldo para @zxing/library (compatible con iOS Safari)
+      const ZXING_CDNS = [
+        'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
+        'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/zxing-library/0.21.3/index.min.js'
+      ];
+
       // Estado interno
       let mediaStream = null;
-      let detector = null;
+      let nativeDetector = null;
+      let zxingReader = null;
+      let engineType = null; // 'native' | 'zxing'
+      let offscreenCanvas = null;
+      let offscreenCtx = null;
+
       let isCameraActive = false;
       let isScanning = false;
-      let rafId = null;
+      let scanLoopTimer = null;
       let greenTimeoutId = null;
       let scanCount = 0;
 
@@ -423,36 +435,108 @@
       }
 
       /**
-       * Inicializa BarcodeDetector nativo con los formatos soportados disponibles
+       * Carga un script externo de forma asíncrona
        */
-      async function initNativeDetector() {
+      function loadScript(url) {
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = url;
+          script.async = true;
+          script.onload = () => resolve(url);
+          script.onerror = () => {
+            script.remove();
+            reject(new Error('Falló carga desde ' + url));
+          };
+          document.head.appendChild(script);
+        });
+      }
+
+      /**
+       * Carga @zxing/library probando múltiples CDNs en cascada
+       */
+      async function ensureZXingLoaded() {
+        if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+          return true;
+        }
+        for (let i = 0; i < ZXING_CDNS.length; i++) {
+          try {
+            setDiagnostic('Cargando motor compatible con iOS/Safari (' + (i + 1) + '/' + ZXING_CDNS.length + ')...');
+            await loadScript(ZXING_CDNS[i]);
+            if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+              return true;
+            }
+          } catch (_) {
+            // Intentar siguiente CDN
+          }
+        }
+        return false;
+      }
+
+      /**
+       * Inicializa el motor de decodificación:
+       * 1. BarcodeDetector nativo si está disponible
+       * 2. ZXing (multi-CDN) para iOS Safari y navegadores sin BarcodeDetector
+       */
+      async function initDecoderEngine() {
+        if (engineType) return true;
+
         if (!window.isSecureContext) {
           setDiagnostic('Aviso: se requiere HTTPS o localhost para acceder a la cámara.', true);
           return false;
         }
 
-        if (!('BarcodeDetector' in window)) {
-          setDiagnostic('Este navegador no soporta BarcodeDetector nativo (usa Chrome/Edge en Android).', true);
-          return false;
-        }
-
-        try {
-          let formatsToUse = SUPPORTED_FORMATS;
-          if (typeof BarcodeDetector.getSupportedFormats === 'function') {
-            const browserFormats = await BarcodeDetector.getSupportedFormats();
-            const filtered = SUPPORTED_FORMATS.filter(f => browserFormats.includes(f));
-            if (filtered.length > 0) {
-              formatsToUse = filtered;
+        // 1. Intentar BarcodeDetector nativo
+        if ('BarcodeDetector' in window) {
+          try {
+            let formatsToUse = SUPPORTED_FORMATS;
+            if (typeof BarcodeDetector.getSupportedFormats === 'function') {
+              const browserFormats = await BarcodeDetector.getSupportedFormats();
+              const filtered = SUPPORTED_FORMATS.filter(f => browserFormats.includes(f));
+              if (filtered.length > 0) formatsToUse = filtered;
             }
+            nativeDetector = new BarcodeDetector({ formats: formatsToUse });
+            engineType = 'native';
+            setDiagnostic('Motor nativo listo (' + formatsToUse.length + ' formatos activos).');
+            return true;
+          } catch (_) {
+            // Continuar con respaldo ZXing
           }
-
-          detector = new BarcodeDetector({ formats: formatsToUse });
-          setDiagnostic('BarcodeDetector nativo listo (' + formatsToUse.length + ' formatos activos).');
-          return true;
-        } catch (err) {
-          setDiagnostic('Error inicializando BarcodeDetector: ' + (err.message || err), true);
-          return false;
         }
+
+        // 2. Respaldo universal ZXing (iOS Safari / Firefox / navegadores sin BarcodeDetector)
+        const zxingOk = await ensureZXingLoaded();
+        if (zxingOk) {
+          try {
+            const hints = new Map();
+            const formats = [
+              window.ZXing.BarcodeFormat.CODE_128,
+              window.ZXing.BarcodeFormat.CODE_39,
+              window.ZXing.BarcodeFormat.CODE_93,
+              window.ZXing.BarcodeFormat.EAN_13,
+              window.ZXing.BarcodeFormat.EAN_8,
+              window.ZXing.BarcodeFormat.UPC_A,
+              window.ZXing.BarcodeFormat.UPC_E,
+              window.ZXing.BarcodeFormat.ITF,
+              window.ZXing.BarcodeFormat.CODABAR,
+              window.ZXing.BarcodeFormat.QR_CODE
+            ];
+            hints.set(window.ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
+            hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
+
+            zxingReader = new window.ZXing.BrowserMultiFormatReader(hints);
+            offscreenCanvas = document.createElement('canvas');
+            offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+            engineType = 'zxing';
+            setDiagnostic('Motor ZXing listo (compatible con iPhone/iPad Safari).');
+            return true;
+          } catch (err) {
+            setDiagnostic('Error configurando ZXing: ' + (err.message || err), true);
+            return false;
+          }
+        }
+
+        setDiagnostic('No se pudo cargar el motor de lectura. Verifica tu conexión a internet.', true);
+        return false;
       }
 
       /**
@@ -477,6 +561,16 @@
       }
 
       /**
+       * Convierte código numérico de formato ZXing a etiqueta legible
+       */
+      function formatZXingName(formatId) {
+        if (window.ZXing && window.ZXing.BarcodeFormat && formatId !== undefined) {
+          return window.ZXing.BarcodeFormat[formatId] || String(formatId);
+        }
+        return '';
+      }
+
+      /**
        * Activa la cámara trasera con getUserMedia
        */
       async function startCamera() {
@@ -490,12 +584,14 @@
           return;
         }
 
-        if (!detector) {
-          const ok = await initNativeDetector();
-          if (!ok) return;
+        btnStartCam.disabled = true;
+
+        const engineReady = await initDecoderEngine();
+        if (!engineReady) {
+          btnStartCam.disabled = false;
+          return;
         }
 
-        btnStartCam.disabled = true;
         setDiagnostic('Solicitando acceso a la cámara trasera...');
 
         try {
@@ -509,6 +605,7 @@
           });
 
           videoPreview.srcObject = mediaStream;
+          videoPreview.setAttribute('playsinline', 'true');
           await videoPreview.play();
 
           // Intentar activar enfoque continuo si el hardware lo soporta
@@ -538,58 +635,109 @@
       }
 
       /**
-       * Inicia búsqueda activa bajo demanda mediante requestAnimationFrame
+       * Decodifica un fotograma actual usando el motor activo
+       */
+      async function detectSingleFrame() {
+        if (videoPreview.readyState < videoPreview.HAVE_ENOUGH_DATA) return null;
+        const vw = videoPreview.videoWidth;
+        const vh = videoPreview.videoHeight;
+        if (!vw || !vh) return null;
+
+        if (engineType === 'native' && nativeDetector) {
+          const barcodes = await nativeDetector.detect(videoPreview);
+          if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+            return {
+              text: barcodes[0].rawValue,
+              format: (barcodes[0].format || '').toUpperCase()
+            };
+          }
+          return null;
+        }
+
+        if (engineType === 'zxing' && zxingReader && offscreenCanvas && offscreenCtx) {
+          // Escalar fotograma a máximo 960px de ancho para lectura rápida y fluida en iOS
+          const maxW = 960;
+          const scale = vw > maxW ? maxW / vw : 1;
+          const targetW = Math.round(vw * scale);
+          const targetH = Math.round(vh * scale);
+
+          if (offscreenCanvas.width !== targetW || offscreenCanvas.height !== targetH) {
+            offscreenCanvas.width = targetW;
+            offscreenCanvas.height = targetH;
+          }
+
+          offscreenCtx.drawImage(videoPreview, 0, 0, targetW, targetH);
+
+          try {
+            const luminanceSource = new window.ZXing.HTMLCanvasElementLuminanceSource(offscreenCanvas);
+            const binaryBitmap = new window.ZXing.BinaryBitmap(new window.ZXing.HybridBinarizer(luminanceSource));
+            const result = zxingReader.decodeBitmap(binaryBitmap);
+            if (result && result.getText()) {
+              return {
+                text: result.getText(),
+                format: formatZXingName(result.getBarcodeFormat())
+              };
+            }
+          } catch (_) {
+            // NotFoundException es normal cuando aún no hay código enfocado
+          }
+        }
+
+        return null;
+      }
+
+      /**
+       * Inicia búsqueda activa bajo demanda hasta capturar un único código
        */
       function startScanning() {
-        if (!isCameraActive || !detector || isScanning) return;
+        if (!isCameraActive || !engineType || isScanning) return;
 
         clearTimeout(greenTimeoutId);
+        clearTimeout(scanLoopTimer);
         isScanning = true;
         btnScan.disabled = true;
 
         setFrameState('scanning', 'Buscando código...');
         setDiagnostic('Buscando código de barras en el encuadre...');
 
-        let detecting = false;
+        let busy = false;
 
-        async function scanLoop() {
+        async function tick() {
           if (!isScanning || !isCameraActive) return;
 
-          if (!detecting && videoPreview.readyState >= videoPreview.HAVE_ENOUGH_DATA) {
-            detecting = true;
+          if (!busy) {
+            busy = true;
             try {
-              const barcodes = await detector.detect(videoPreview);
-              if (isScanning && barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
-                handleCodeDetected(barcodes[0]);
+              const found = await detectSingleFrame();
+              if (isScanning && found && found.text) {
+                handleCodeDetected(found);
                 return;
               }
             } catch (_) {
-              // Ignorar errores transitorios de fotograma
+              // Ignorar errores transitorios
             } finally {
-              detecting = false;
+              busy = false;
             }
           }
 
           if (isScanning) {
-            rafId = requestAnimationFrame(scanLoop);
+            scanLoopTimer = setTimeout(tick, 120);
           }
         }
 
-        rafId = requestAnimationFrame(scanLoop);
+        tick();
       }
 
       /**
        * Procesa el código capturado, detiene la búsqueda y activa borde verde por 2s
        */
-      function handleCodeDetected(barcode) {
+      function handleCodeDetected(detected) {
         isScanning = false;
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
+        clearTimeout(scanLoopTimer);
+        scanLoopTimer = null;
 
-        const value = barcode.rawValue.trim();
-        const format = (barcode.format || '').toUpperCase();
+        const value = detected.text.trim();
+        const format = (detected.format || '').toUpperCase();
 
         // Actualizar cuadro de texto principal (se conserva hasta el siguiente escaneo)
         lastCodeInput.value = value;
@@ -644,10 +792,8 @@
        */
       function stopCamera() {
         isScanning = false;
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
+        clearTimeout(scanLoopTimer);
+        scanLoopTimer = null;
         clearTimeout(greenTimeoutId);
 
         if (mediaStream) {
@@ -674,8 +820,8 @@
       btnStopCam.addEventListener('click', stopCamera);
       window.addEventListener('beforeunload', stopCamera);
 
-      // Verificación inicial al cargar
-      initNativeDetector();
+      // Inicializar motor al cargar la página
+      initDecoderEngine();
     })();
   </script>
 </body>
