@@ -6,7 +6,12 @@
     <title>Escáner de Código de Barras</title>
     <!-- Tailwind CSS para diseño responsivo y limpio -->
     <script src="https://cdn.tailwindcss.com"></script>
-    
+    <!-- Librería ZXing (Zebra Crossing) para decodificación multi-formato de códigos de barras -->
+    <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js" 
+                onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';"></script> 
+
+
+
     <!-- Fuente Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -40,8 +45,7 @@
 
   <div id="debugLog" class="debug">Listo. Requiere HTTPS o localhost.</div>
 
-    <!-- Librería ZXing (Zebra Crossing) para decodificación multi-formato de códigos de barras -->
-    <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>    
+       
     <script src="script.js"></script>
 </body>
 
